@@ -1,0 +1,155 @@
+# Database schema
+
+This document describes the current PostgreSQL schema owned by `personal-space-infra`.
+`personal-space-web` consumes this schema through the Supabase client and generated TypeScript types.
+
+The source of truth is always the SQL in `supabase/migrations/`. If documentation and migrations disagree, the migrations win.
+
+## Design principles
+
+- One table per domain. Start with `books`. Add `posts`, `photos`, or `projects` as separate tables when those domains exist.
+- Do not store unrelated content in a generic `contents(type, data)` table.
+- Keep early tables denormalized and easy to evolve. Split `author` into an `authors` table only when relationships require it.
+- Every schema change is a new migration. Never edit the live database in the Dashboard.
+
+## Entity relationship
+
+```mermaid
+erDiagram
+  books {
+    uuid id PK
+    text title
+    text author
+    text isbn
+    text cover_url
+    book_status status
+    integer rating
+    text notes
+    date started_at
+    date finished_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
+```
+
+## Enums
+
+### `book_status`
+
+| Value | Meaning |
+| --- | --- |
+| `want_to_read` | Saved, not started |
+| `reading` | Currently reading |
+| `finished` | Completed |
+
+## Tables
+
+### `books`
+
+Personal reading archive. One row per book entry.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | yes | `gen_random_uuid()` | Primary key |
+| `title` | `text` | yes | | Display title |
+| `author` | `text` | no | | Free-text author name |
+| `isbn` | `text` | no | | ISBN-10 or ISBN-13, stored as text |
+| `cover_url` | `text` | no | | External or future storage URL |
+| `status` | `book_status` | yes | `want_to_read` | Reading progress |
+| `rating` | `integer` | no | | `1`–`5` when set |
+| `notes` | `text` | no | | Free-form notes |
+| `started_at` | `date` | no | | Date reading started |
+| `finished_at` | `date` | no | | Must be on or after `started_at` when both are set |
+| `created_at` | `timestamptz` | yes | `now()` | Insert timestamp |
+| `updated_at` | `timestamptz` | yes | `now()` | Maintained by `set_updated_at()` |
+
+Constraints:
+
+- `books_rating_range`: `rating` is null or between 1 and 5
+- `books_finished_after_started`: `finished_at >= started_at` when both dates are present
+
+Indexes:
+
+- `books_status_idx` on `status`
+- `books_created_at_idx` on `created_at desc`
+
+## Functions
+
+### `public.set_updated_at()`
+
+Row trigger function that sets `new.updated_at` to the current timestamp.
+
+Reuse this function for future domain tables that have an `updated_at` column.
+
+## Row Level Security
+
+RLS is enabled on `books`.
+
+The archive is a personal system. Authenticated users may select, insert, update, and delete all rows. The `anon` role has no policies, so unauthenticated requests are denied.
+
+`service_role` bypasses RLS and is reserved for trusted server-side work.
+
+If the archive later needs per-user isolation, add a `user_id uuid references auth.users(id)` column in a new migration and tighten the policies. Do not do that until there is more than one user.
+
+## Storage
+
+No Storage buckets are provisioned yet. `cover_url` is a text field so covers can be remote URLs.
+
+When covers move into Supabase Storage, add a dedicated migration for the bucket and its policies. Keep bucket names domain-specific, for example `book-covers`, rather than a single mixed-media bucket.
+
+## TypeScript types for `personal-space-web`
+
+Generate types from this schema. Do not hand-write table types in the frontend.
+
+From a running local stack:
+
+```bash
+supabase gen types typescript --local > ../personal-space-web/src/types/database.ts
+```
+
+From a linked remote project:
+
+```bash
+supabase gen types typescript --linked > ../personal-space-web/src/types/database.ts
+```
+
+From a project ref:
+
+```bash
+supabase gen types typescript --project-id <project-id> > ../personal-space-web/src/types/database.ts
+```
+
+Useful aliases in the frontend:
+
+```ts
+import type { Database } from './database'
+
+export type Book = Database['public']['Tables']['books']['Row']
+export type BookInsert = Database['public']['Tables']['books']['Insert']
+export type BookUpdate = Database['public']['Tables']['books']['Update']
+export type BookStatus = Database['public']['Enums']['book_status']
+```
+
+Commit generated types in `personal-space-web` after the matching migration has been applied.
+
+## Future domains
+
+Add independent tables as new domains appear:
+
+| Domain | Expected table | Notes |
+| --- | --- | --- |
+| Books | `books` | Exists |
+| Posts | `posts` | Writing / notes |
+| Photos | `photos` | Image archive |
+| Projects | `projects` | Personal work |
+
+Shared helpers such as `set_updated_at()` may be reused. Domain data must stay in domain tables.
+
+## Intentionally omitted
+
+These are deferred until a real requirement appears:
+
+- `authors`, `publishers`, `editions`
+- comments, social features, recommendations
+- generic content tables
+- storage buckets
