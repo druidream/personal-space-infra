@@ -81,13 +81,20 @@ Row trigger function that sets `new.updated_at` to the current timestamp.
 
 Reuse this function for future domain tables that have an `updated_at` column.
 
-## Row Level Security
+## Privileges and Row Level Security
 
-RLS is enabled on `books`.
+Postgres applies two permission layers, in order:
 
-The archive is a personal system. Authenticated users may select, insert, update, and delete all rows. The `anon` role has no policies, so unauthenticated requests are denied.
+1. **Table GRANT.** Whether the role can touch the table at all. Missing GRANT yields `42501` / `403` (`permission denied for table books`) before RLS runs.
+2. **RLS policies.** Which rows that role can see after it is allowed to touch the table. A policy denying rows typically returns `200` with an empty array, not 403.
+
+`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books`, plus `USAGE` on the `book_status` enum. The `anon` role has neither GRANT nor policies, so unauthenticated requests are denied.
+
+RLS is enabled on `books`. Authenticated users may select, insert, update, and delete all rows.
 
 `service_role` bypasses RLS and is reserved for trusted server-side work.
+
+If the archive later needs public read access, grant `SELECT` (and enum `USAGE`) to `anon` and add a matching `SELECT` policy. Do not change Dashboard Privileges without a matching migration.
 
 If the archive later needs per-user isolation, add a `user_id uuid references auth.users(id)` column in a new migration and tighten the policies. Do not do that until there is more than one user.
 
