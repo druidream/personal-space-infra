@@ -35,6 +35,7 @@ erDiagram
   thoughts {
     uuid id PK
     text body
+    jsonb versions
     timestamptz created_at
     timestamptz updated_at
   }
@@ -108,15 +109,21 @@ Personal thought captures. One row per note.
 | Column | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `id` | `uuid` | yes | `gen_random_uuid()` | Primary key |
-| `body` | `text` | yes | | Note text. `thoughts_body_not_blank` rejects blank and whitespace-only values |
-| `created_at` | `timestamptz` | yes | `now()` | When it was written. List order uses this column |
-| `updated_at` | `timestamptz` | yes | `now()` | Maintained by `set_updated_at()` |
+| `body` | `text` | yes | | Original note, in whatever language it was written. `thoughts_body_not_blank` rejects blank and whitespace-only values. This text has no language code |
+| `versions` | `jsonb` | yes | `'{}'` | Optional handwritten versions. Keys are only `zh`, `ja`, `en`, `ko`, and `de`. Each value is non-blank text. The original is not copied here. Existing rows receive `{}` and keep their `body` and `created_at` |
+| `created_at` | `timestamptz` | yes | `now()` | When it was written. List order and activity counts use this column, not a language version |
+| `updated_at` | `timestamptz` | yes | `now()` | Maintained by `set_updated_at()`. Changing `versions` updates this column and leaves `created_at` alone |
+
+Constraints:
+
+- `thoughts_body_not_blank`: `body` is not blank or whitespace-only
+- `thoughts_versions_valid`: `versions` is an object of the five language keys above, checked by `thought_versions_valid(jsonb)`
 
 Indexes:
 
 - `thoughts_created_at_idx` on `created_at desc`
 
-Search this table with `search_thoughts`, not a PostgREST `ilike` filter. The filter rewrites `*` into a wildcard.
+Search this table with `search_thoughts`, not a PostgREST `ilike` filter. The filter rewrites `*` into a wildcard. A language version is part of the same thought, so it does not add a row to activity counts.
 
 ### `book_metadata`
 
@@ -156,9 +163,13 @@ Row trigger function that sets `new.updated_at` to the current timestamp.
 
 Reuse this function for future domain tables that have an `updated_at` column. `thoughts` uses it.
 
+### `public.thought_versions_valid(versions jsonb)`
+
+Immutable check used by `thoughts_versions_valid`. Returns true when `versions` is a JSON object whose keys are `zh`, `ja`, `en`, `ko`, or `de` and whose values are non-blank strings. An empty object is valid.
+
 ### `public.search_thoughts(query text, result_limit integer)`
 
-Substring search over `thoughts.body`. Returns at most 50 rows, ordered by `created_at` descending.
+Substring search over `thoughts.body` and every text in `thoughts.versions`. Returns at most 50 thoughts, ordered by `created_at` descending. A thought with several matching languages is returned once.
 
 The function escapes `\`, `%`, and `_` before `ILIKE ... ESCAPE '\'`. `*` and other characters stay literal. A blank or whitespace-only `query` returns no rows. `security invoker` so RLS applies. `authenticated` may execute it. `anon` may not.
 
@@ -169,7 +180,7 @@ Postgres applies two permission layers, in order:
 1. **Table GRANT.** Whether the role can touch the table at all. Missing GRANT yields `42501` / `403` (`permission denied for table books`) before RLS runs.
 2. **RLS policies.** Which rows that role can see after it is allowed to touch the table. A policy denying rows typically returns `200` with an empty array, not 403.
 
-`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books` and `public.thoughts`, plus `USAGE` on the `book_status` enum and `EXECUTE` on `public.search_thoughts(text, integer)`. The `anon` role has none of those grants, so unauthenticated requests are denied.
+`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books` and `public.thoughts`, plus `USAGE` on the `book_status` enum and `EXECUTE` on `public.search_thoughts(text, integer)` and `public.thought_versions_valid(jsonb)`. The `anon` role has none of those grants, so unauthenticated requests are denied.
 
 RLS is enabled on `books` and `thoughts`. Authenticated users may select, insert, update, and delete all rows in each table.
 
