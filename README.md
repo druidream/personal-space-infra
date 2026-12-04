@@ -150,19 +150,19 @@ Run these commands after the target database has the latest migrations.
 Local:
 
 ```bash
-supabase gen types typescript --local > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --local > ../personal-space-web/app/types/database.types.ts
 ```
 
 Linked remote:
 
 ```bash
-supabase gen types typescript --linked > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --linked > ../personal-space-web/app/types/database.types.ts
 ```
 
 Project ref:
 
 ```bash
-supabase gen types typescript --project-id <project-id> > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --project-id <project-id> > ../personal-space-web/app/types/database.types.ts
 ```
 
 Frontend workflow after a schema change:

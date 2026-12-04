@@ -32,6 +32,13 @@ erDiagram
     timestamptz updated_at
   }
 
+  thoughts {
+    uuid id PK
+    text body
+    timestamptz created_at
+    timestamptz updated_at
+  }
+
   book_metadata {
     text isbn13 PK
     text isbn10
@@ -51,7 +58,7 @@ erDiagram
   }
 ```
 
-`books` and `book_metadata` are not related by a foreign key. A personal reading row may copy fields from a lookup. Several `books` rows may share an ISBN. Cache rows may exist with no matching `books` row.
+`thoughts` is independent of `books`. `books` and `book_metadata` are not related by a foreign key. A personal reading row may copy fields from a lookup. Several `books` rows may share an ISBN. Cache rows may exist with no matching `books` row.
 
 ## Enums
 
@@ -94,6 +101,23 @@ Indexes:
 - `books_status_idx` on `status`
 - `books_created_at_idx` on `created_at desc`
 
+### `thoughts`
+
+Personal thought captures. One row per note.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | `uuid` | yes | `gen_random_uuid()` | Primary key |
+| `body` | `text` | yes | | Note text. `thoughts_body_not_blank` rejects blank and whitespace-only values |
+| `created_at` | `timestamptz` | yes | `now()` | When it was written. List order uses this column |
+| `updated_at` | `timestamptz` | yes | `now()` | Maintained by `set_updated_at()` |
+
+Indexes:
+
+- `thoughts_created_at_idx` on `created_at desc`
+
+Search this table with `search_thoughts`, not a PostgREST `ilike` filter. The filter rewrites `*` into a wildcard.
+
 ### `book_metadata`
 
 Cached bibliographic records from external ISBN lookups. This is not user reading data.
@@ -130,7 +154,13 @@ Constraints:
 
 Row trigger function that sets `new.updated_at` to the current timestamp.
 
-Reuse this function for future domain tables that have an `updated_at` column.
+Reuse this function for future domain tables that have an `updated_at` column. `thoughts` uses it.
+
+### `public.search_thoughts(query text, result_limit integer)`
+
+Substring search over `thoughts.body`. Returns at most 50 rows, ordered by `created_at` descending.
+
+The function escapes `\`, `%`, and `_` before `ILIKE ... ESCAPE '\'`. `*` and other characters stay literal. A blank or whitespace-only `query` returns no rows. `security invoker` so RLS applies. `authenticated` may execute it. `anon` may not.
 
 ## Privileges and Row Level Security
 
@@ -139,9 +169,9 @@ Postgres applies two permission layers, in order:
 1. **Table GRANT.** Whether the role can touch the table at all. Missing GRANT yields `42501` / `403` (`permission denied for table books`) before RLS runs.
 2. **RLS policies.** Which rows that role can see after it is allowed to touch the table. A policy denying rows typically returns `200` with an empty array, not 403.
 
-`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books`, plus `USAGE` on the `book_status` enum. The `anon` role has neither GRANT nor policies, so unauthenticated requests are denied.
+`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books` and `public.thoughts`, plus `USAGE` on the `book_status` enum and `EXECUTE` on `public.search_thoughts(text, integer)`. The `anon` role has none of those grants, so unauthenticated requests are denied.
 
-RLS is enabled on `books`. Authenticated users may select, insert, update, and delete all rows.
+RLS is enabled on `books` and `thoughts`. Authenticated users may select, insert, update, and delete all rows in each table.
 
 `book_metadata` has RLS enabled and no policies. `anon` and `authenticated` have no GRANT on the table. Only `service_role` (used by `search-book`) reads and writes the cache.
 
@@ -164,19 +194,19 @@ Generate types from this schema. Do not hand-write table types in the frontend.
 From a running local stack:
 
 ```bash
-supabase gen types typescript --local > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --local > ../personal-space-web/app/types/database.types.ts
 ```
 
 From a linked remote project:
 
 ```bash
-supabase gen types typescript --linked > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --linked > ../personal-space-web/app/types/database.types.ts
 ```
 
 From a project ref:
 
 ```bash
-supabase gen types typescript --project-id <project-id> > ../personal-space-web/src/types/database.ts
+supabase gen types typescript --project-id <project-id> > ../personal-space-web/app/types/database.types.ts
 ```
 
 Useful aliases in the frontend:
@@ -201,6 +231,7 @@ Add independent tables as new domains appear:
 | Domain | Expected table | Notes |
 | --- | --- | --- |
 | Books | `books` | Exists |
+| Thoughts | `thoughts` | Exists. Short captures. Search with `search_thoughts` |
 | Posts | `posts` | Writing / notes |
 | Photos | `photos` | Image archive |
 | Projects | `projects` | Personal work |
