@@ -1,0 +1,16 @@
+---
+description: Require explicit approval before remote deploys, migrations, and configuration changes
+alwaysApply: true
+---
+
+# Remote changes need a separate approval
+
+Remote deployments, database migrations, and remote configuration changes require explicit user approval after implementation and local verification. Plan approval does not constitute deployment approval.
+
+After the change works locally, stop and ask before any of these:
+
+- `supabase db push`, applying SQL, or recording a migration on a linked or hosted project
+- `supabase config push`, or a Management API change such as turning signup off
+- `supabase functions deploy`, or any other hosted deploy
+
+Editing this repo, running a local Supabase stack, and generating types are implementation. They do not authorize the remote step.
