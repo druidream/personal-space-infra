@@ -40,6 +40,12 @@ erDiagram
     timestamptz updated_at
   }
 
+  thought_links {
+    uuid thought_a PK
+    uuid thought_b PK
+    timestamptz created_at
+  }
+
   book_metadata {
     text isbn13 PK
     text isbn10
@@ -60,6 +66,8 @@ erDiagram
 ```
 
 `thoughts` is independent of `books`. `books` and `book_metadata` are not related by a foreign key. A personal reading row may copy fields from a lookup. Several `books` rows may share an ISBN. Cache rows may exist with no matching `books` row.
+
+`thought_links` joins two `thoughts` rows. The link is undirected: `thought_a` is the lesser id, and neither thought owns the other.
 
 ## Enums
 
@@ -125,6 +133,29 @@ Indexes:
 
 Search this table with `search_thoughts`, not a PostgREST `ilike` filter. The filter rewrites `*` into a wildcard. A language version is part of the same thought, so it does not add a row to activity counts.
 
+### `thought_links`
+
+One undirected connection between two thoughts. This version stores no relationship kind; a later migration can add one without making either thought a parent.
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `thought_a` | `uuid` | yes | | Lesser thought id. References `thoughts.id` and deletes the connection when that thought is deleted |
+| `thought_b` | `uuid` | yes | | Greater thought id. References `thoughts.id` and deletes the connection when that thought is deleted |
+| `created_at` | `timestamptz` | yes | `now()` | When the connection was made |
+
+Constraints:
+
+- Primary key `(thought_a, thought_b)`
+- `thought_links_ordered`: `thought_a < thought_b`, so a thought cannot connect to itself
+- `thought_links_order()` runs before insert and swaps the two ids when they arrive in the other order
+
+Indexes:
+
+- Primary key on `(thought_a, thought_b)`
+- `thought_links_thought_b_idx` on `thought_b`
+
+Deleting a thought removes its connections and leaves the other thought. Deleting a connection deletes only this row.
+
 ### `book_metadata`
 
 Cached bibliographic records from external ISBN lookups. This is not user reading data.
@@ -173,6 +204,10 @@ Substring search over `thoughts.body` and every text in `thoughts.versions`. Ret
 
 The function escapes `\`, `%`, and `_` before `ILIKE ... ESCAPE '\'`. `*` and other characters stay literal. A blank or whitespace-only `query` returns no rows. `security invoker` so RLS applies. `authenticated` may execute it. `anon` may not.
 
+### `public.thought_links_order()`
+
+Before-insert trigger function. When `thought_a > thought_b`, it swaps them so either client order lands on the same row. A self-link stays equal and fails `thought_links_ordered`.
+
 ## Privileges and Row Level Security
 
 Postgres applies two permission layers, in order:
@@ -180,9 +215,9 @@ Postgres applies two permission layers, in order:
 1. **Table GRANT.** Whether the role can touch the table at all. Missing GRANT yields `42501` / `403` (`permission denied for table books`) before RLS runs.
 2. **RLS policies.** Which rows that role can see after it is allowed to touch the table. A policy denying rows typically returns `200` with an empty array, not 403.
 
-`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books` and `public.thoughts`, plus `USAGE` on the `book_status` enum and `EXECUTE` on `public.search_thoughts(text, integer)` and `public.thought_versions_valid(jsonb)`. The `anon` role has none of those grants, so unauthenticated requests are denied.
+`authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books` and `public.thoughts`, `SELECT`, `INSERT`, and `DELETE` on `public.thought_links`, plus `USAGE` on the `book_status` enum and `EXECUTE` on `public.search_thoughts(text, integer)`, `public.thought_versions_valid(jsonb)`, and `public.thought_links_order()`. The `anon` role has none of those grants, so unauthenticated requests are denied.
 
-RLS is enabled on `books` and `thoughts`. Authenticated users may select, insert, update, and delete all rows in each table.
+RLS is enabled on `books`, `thoughts`, and `thought_links`. Authenticated users may select, insert, update, and delete all rows in `books` and `thoughts`. They may select, insert, and delete all rows in `thought_links`. There is no update policy on `thought_links`.
 
 `book_metadata` has RLS enabled and no policies. `anon` and `authenticated` have no GRANT on the table. Only `service_role` (used by `search-book`) reads and writes the cache.
 
