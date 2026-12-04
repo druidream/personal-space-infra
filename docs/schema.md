@@ -10,6 +10,7 @@ The source of truth is always the SQL in `supabase/migrations/`. If documentatio
 - One table per domain. Start with `books`. Add `posts`, `photos`, or `projects` as separate tables when those domains exist.
 - Do not store unrelated content in a generic `contents(type, data)` table.
 - Keep early tables denormalized and easy to evolve. Split `author` into an `authors` table only when relationships require it.
+- Keep external bibliographic cache separate from personal reading rows.
 - Every schema change is a new migration. Never edit the live database in the Dashboard.
 
 ## Entity relationship
@@ -30,7 +31,27 @@ erDiagram
     timestamptz created_at
     timestamptz updated_at
   }
+
+  book_metadata {
+    text isbn13 PK
+    text isbn10
+    text title
+    text subtitle
+    text[] authors
+    text publisher
+    text published_date
+    text description
+    integer page_count
+    text language
+    text cover_url
+    text[] categories
+    timestamptz fetched_at
+    timestamptz created_at
+    timestamptz updated_at
+  }
 ```
+
+`books` and `book_metadata` are not related by a foreign key. A personal reading row may copy fields from a lookup. Several `books` rows may share an ISBN. Cache rows may exist with no matching `books` row.
 
 ## Enums
 
@@ -73,6 +94,36 @@ Indexes:
 - `books_status_idx` on `status`
 - `books_created_at_idx` on `created_at desc`
 
+### `book_metadata`
+
+Cached bibliographic records from external ISBN lookups. This is not user reading data.
+
+The frontend must not query this table. Use the `search-book` Edge Function. See [isbn-search.md](isbn-search.md).
+
+| Column | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `isbn13` | `text` | yes | | Primary key, digits only |
+| `isbn10` | `text` | no | | ISBN-10 when the edition maps to one |
+| `title` | `text` | yes | | |
+| `subtitle` | `text` | no | | |
+| `authors` | `text[]` | yes | `'{}'` | Ordered names |
+| `publisher` | `text` | no | | |
+| `published_date` | `text` | no | | Provider date string; granularity varies |
+| `description` | `text` | no | | |
+| `page_count` | `integer` | no | | Positive when set |
+| `language` | `text` | no | | Usually an ISO 639-1 code |
+| `cover_url` | `text` | no | | Remote cover URL |
+| `categories` | `text[]` | yes | `'{}'` | |
+| `fetched_at` | `timestamptz` | yes | `now()` | Last successful provider refresh |
+| `created_at` | `timestamptz` | yes | `now()` | |
+| `updated_at` | `timestamptz` | yes | `now()` | Maintained by `set_updated_at()` |
+
+Constraints:
+
+- `book_metadata_isbn13_format`: 13 digits
+- `book_metadata_isbn10_format`: 9 digits plus a digit or `X`
+- `book_metadata_page_count_positive`: `page_count` is null or greater than 0
+
 ## Functions
 
 ### `public.set_updated_at()`
@@ -91,6 +142,8 @@ Postgres applies two permission layers, in order:
 `authenticated` has `SELECT`, `INSERT`, `UPDATE`, and `DELETE` on `public.books`, plus `USAGE` on the `book_status` enum. The `anon` role has neither GRANT nor policies, so unauthenticated requests are denied.
 
 RLS is enabled on `books`. Authenticated users may select, insert, update, and delete all rows.
+
+`book_metadata` has RLS enabled and no policies. `anon` and `authenticated` have no GRANT on the table. Only `service_role` (used by `search-book`) reads and writes the cache.
 
 `service_role` bypasses RLS and is reserved for trusted server-side work.
 
@@ -137,6 +190,8 @@ export type BookUpdate = Database['public']['Tables']['books']['Update']
 export type BookStatus = Database['public']['Enums']['book_status']
 ```
 
+Do not query `book_metadata` from the client. Use `search-book` instead. The generated `Database` type may still list the table.
+
 Commit generated types in `personal-space-web` after the matching migration has been applied.
 
 ## Future domains
@@ -160,3 +215,4 @@ These are deferred until a real requirement appears:
 - comments, social features, recommendations
 - generic content tables
 - storage buckets
+- exposing `book_metadata` through the Data API
