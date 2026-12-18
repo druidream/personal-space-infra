@@ -1,6 +1,6 @@
-# ISBN book search
+# Legacy ISBN lookup
 
-The frontend must not call external book APIs. `personal-space-web` sends an ISBN to the `search-book` Edge Function. The function normalizes the ISBN, checks a private cache, queries providers with fallback, and returns one internal book shape.
+This is the retained Books compatibility API, not a dependency of the Nocturne Thought experience. The Books frontend does not call external book providers directly. `personal-space-web` sends an ISBN to the `search-book` Edge Function. The function normalizes the ISBN, checks a private cache, queries providers with fallback, and returns one internal book shape.
 
 ```text
 personal-space-web
@@ -24,7 +24,7 @@ Japanese ISBNs (`9784…`) try openBD first. Other ISBNs try Google Books first.
 
 Function name: `search-book`
 
-The caller must be signed in. `supabase.functions.invoke` sends the user JWT automatically.
+The caller needs a valid authenticated user JWT. The [function configuration](../supabase/config.toml) enables gateway JWT verification; the handler also checks the authenticated role. The handler does not check the Nocturne owner binding.
 
 ### Request
 
@@ -107,29 +107,12 @@ Do not prefix custom secrets with `SUPABASE_`. That prefix is reserved.
 
 `SUPABASE_URL` and the service-role key are injected by the Edge runtime. The function uses them only to read and write `book_metadata`.
 
-### Production secrets
-
-```bash
-supabase secrets set --env-file supabase/functions/.env
-```
-
-Or set one value:
-
-```bash
-supabase secrets set GOOGLE_BOOKS_API_KEY=your-key
-```
-
-Secrets are available immediately. You do not need to redeploy after changing them.
-
-Get a Google Books key from [Google Cloud Console](https://developers.google.com/books/docs/v1/using#APIKey) if the default unauthenticated quota is not enough.
+Production secrets are managed separately under the
+[hosted change procedure](OPERATIONS.md#hosted-changes-and-releases).
 
 ## Local testing
 
-Start the stack so migrations and the function runtime are available:
-
-```bash
-supabase start
-```
+Start the isolated stack using the [local setup](OPERATIONS.md#local-development).
 
 Run unit tests (no Docker required beyond Deno):
 
@@ -143,7 +126,7 @@ Serve the function (hot reload). `.env` at `supabase/functions/.env` is loaded a
 supabase functions serve search-book --env-file supabase/functions/.env
 ```
 
-The archive is login-only. Create a local user, then exchange a password for an access token:
+This endpoint (not the public Thought feed) requires authentication. Create a disposable local user, then use that user to obtain an access token:
 
 ```bash
 # supabase status prints the local anon key and API URL.
@@ -164,22 +147,12 @@ curl -s http://127.0.0.1:54321/functions/v1/search-book \
 
 The local anon JWT is not enough. The function requires `role=authenticated`.
 
-## Deployment
+## Hosted operation
 
-Link the remote project once, apply the cache migration, then deploy the function:
-
-```bash
-supabase link --project-ref <project-id>
-supabase db push
-supabase functions deploy search-book
-supabase secrets set --env-file supabase/functions/.env
-```
-
-Confirm:
-
-```bash
-supabase functions list
-```
+Use the [hosted changes procedure](OPERATIONS.md#hosted-changes-and-releases).
+Verify the metadata cache migration and the intended project's JWT
+verification setting before deploying or updating this function. Never put
+provider or runtime credentials into the Web application.
 
 ## Cache
 
